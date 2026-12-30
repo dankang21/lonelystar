@@ -1,0 +1,33 @@
+#!/bin/sh
+# Used by Package Center to start and stop the package and to check whether it is running.
+PKG=/var/packages/LonelyStar
+BIN=$PKG/target/lonelystar
+PID=$PKG/var/daemon.pid
+
+running() {
+    [ -s "$PID" ] && [ "$(readlink "/proc/$(cat "$PID")/exe")" = "$(readlink -f "$BIN")" ]
+}
+
+case $1 in
+start)
+    running && exit 0
+    umask 077
+    "$BIN" >"$PKG/var/daemon.log" 2>&1 </dev/null &
+    echo $! >"$PID"
+    sleep 1
+    running || exit 1
+    ;;
+stop)
+    running || exit 0
+    kill "$(cat "$PID")"
+    # Give Chromium time to save its cookies.
+    n=0
+    while running && [ $n -lt 15 ]; do sleep 1; n=$((n + 1)); done
+    running && kill -9 "$(cat "$PID")"
+    rm -f "$PID"
+    ;;
+status)
+    running || exit 3
+    ;;
+esac
+exit 0

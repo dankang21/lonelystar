@@ -1,0 +1,8 @@
+#!/bin/sh
+# When the package is removed, not just updated, delete the cookies and history as well.
+if [ "$SYNOPKG_PKG_STATUS" = UNINSTALL ]; then
+    for d in /var/packages/LonelyStar/var/ "$SYNOPKG_PKGDEST_VOL/@appdata/LonelyStar/"; do
+        [ -d "$d" ] && find "$d" -mindepth 1 -delete
+    done
+fi
+exit 0

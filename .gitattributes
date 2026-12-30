@@ -1,0 +1,2 @@
+# Keep LF line endings on Windows, or the shell scripts would break.
+* text=auto eol=lf

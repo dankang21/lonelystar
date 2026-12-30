@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Chromium</title>
+<!-- Everything inside the DSM window. DSM sends no cache headers, so separate script and style
+     files could still be old ones after an update. That is why it is all in this one file. -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 13px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; color: #24292f; background: #dfe3e8; user-select: none; overflow: hidden; }
+  button { font: inherit; color: inherit; border: 0; background: none; border-radius: 6px; cursor: pointer; }
+  button:hover { background: rgba(0, 0, 0, .09); }
+  #tabs { display: flex; align-items: flex-end; gap: 2px; height: 34px; padding: 0 8px; }
+  .tab { display: flex; align-items: center; min-width: 48px; max-width: 210px; flex: 0 1 auto; height: 28px; padding: 0 4px 0 10px; border-radius: 8px 8px 0 0; cursor: pointer; }
+  .tab:hover { background: rgba(255, 255, 255, .5); }
+  .tab.on { background: #fff; }
+  .tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
+  .tab button { width: 20px; height: 20px; padding: 0; margin-left: 4px; flex: none; }
+  #add { width: 28px; height: 28px; font-size: 17px; flex: none; }
+  #ver { margin-left: auto; align-self: center; white-space: nowrap; font-size: 11px; color: #6e7781; }
+  #ver.old { color: #c0392b; font-weight: 600; }
+  #bar { display: flex; gap: 4px; padding: 5px 8px; background: #fff; border-bottom: 1px solid #d0d7de; }
+  #bar button { min-width: 30px; height: 30px; font-size: 15px; }
+  #bar button.txt { font-size: 12px; padding: 0 8px; }
+  #hd.on { background: #0969da; color: #fff; }
+  #url { flex: 1; min-width: 0; height: 30px; padding: 0 14px; border: 1px solid transparent; border-radius: 15px; background: #eef1f4; font: inherit; outline: none; user-select: text; }
+  #url:focus { background: #fff; border-color: #0969da; }
+  #view { position: relative; flex: 1; min-height: 0; background: #fff; overflow: hidden; }
+  #screen { position: absolute; left: 0; top: 0; display: block; }
+  #keys { position: absolute; width: 1px; height: 1.2em; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; font-size: 16px; }
+  #cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #fff; text-align: center; padding: 20px; white-space: pre-line; }
+  #ask { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .35); }
+  #ask > div { width: 440px; max-width: 100%; max-height: 100%; overflow: auto; padding: 16px; border-radius: 8px; background: #fff; }
+  #from, #msg, #text { overflow-wrap: anywhere; user-select: text; }
+  #msg { margin: 8px 0 14px; white-space: pre-wrap; }
+  #text { width: 100%; height: 30px; margin-bottom: 14px; padding: 0 8px; font: inherit; }
+  #cover[hidden], #ask[hidden] { display: none; }
+  #cover button, #ask button { padding: 7px 16px; background: #0969da; color: #fff; }
+  #ask #no { background: #eef1f4; color: inherit; }
+  #load { position: absolute; left: 0; top: 0; height: 2px; width: 35%; background: #0969da; animation: slide 1s linear infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  #toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 90%; max-height: 5.5em; overflow: hidden; pointer-events: none; padding: 8px 16px; border-radius: 8px; background: rgba(20, 24, 28, .9); color: #fff; }
+</style>
+
+<div id="tabs">
+  <button id="add" title="New tab">+</button>
+  <span id="ver"></span>
+</div>
+<div id="bar">
+  <button id="back" title="Back">←</button>
+  <button id="forward" title="Forward">→</button>
+  <button id="reload" title="Reload">⟳</button>
+  <input id="url" placeholder="Address or search" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button id="hd" class="txt" title="Sharp text on high-resolution screens. The NAS has to work harder.">HD</button>
+  <button id="reset" class="txt" title="Deletes all cookies, logins and history.">Clear data</button>
+</div>
+<div id="view">
+  <canvas id="screen" width="1" height="1"></canvas>
+  <textarea id="keys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+  <div id="load" hidden></div>
+  <div id="cover" hidden></div>
+  <form id="ask" hidden><div>
+    <b id="from"></b>
+    <div id="msg"></div>
+    <input id="text" autocomplete="off" spellcheck="false">
+    <button id="yes"></button>
+    <button id="no" type="button"></button>
+  </div></form>
+  <div id="toast" hidden></div>
+</div>
+
+<script>
+'use strict';
+// Only work inside a DSM window. Another site could embed this page invisibly and trick the user
+// into clicking on it, or open it in a tab to take the browser away from the DSM window.
+// frameElement is only set if the page around this one has the same origin.
+if (!frameElement) {
+  document.body.textContent = 'Open Chromium from the main menu of DSM.';
+  throw new Error('not inside DSM');
+}
+
+const SEARCH = 'https://www.google.com/search?q=';
+const OLD_DAYS = 45; // a build older than this is marked as outdated
+const AWAY = 10 * 60e3; // without input for this long, the user is considered away
+const NEW_TAB = 'data:,';
+
+const $ = id => document.getElementById(id);
+const screen_ = $('screen'), keys = $('keys'), url = $('url'), ctx = screen_.getContext('2d');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const WIN = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+// ---- Talking to the daemon ----
+
+let token;
+async function synoToken() {
+  try { // from the DSM desktop around this page (same origin)
+    const p = window.parent;
+    const t = p.SYNO?.SDS?.Session?.SynoToken || p._S?.('SynoToken');
+    if (t) return t;
+  } catch {}
+  try {
+    const r = await fetch('/webman/login.cgi', { credentials: 'same-origin', cache: 'no-store' });
+    return (await r.json()).SynoToken || '';
+  } catch { return ''; }
+}
+
+async function post(op, body, query = '') {
+  token ??= await synoToken();
+  const r = await fetch(`api.cgi?op=${op}&win=${WIN}${query}`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'X-LonelyStar': '1', 'X-SYNO-TOKEN': token },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r;
+}
+
+const FAIL = {
+  login: 'Your DSM login could not be verified.\nLog in to DSM again, then retry.',
+  admin: 'Only DSM administrators (the group "administrators") can use this.',
+  stopped: 'The package is not running.\nStart LonelyStar in Package Center.',
+  taken: 'The browser was opened in another window.',
+  start: 'Chromium could not be started.',
+  reset: 'The data could not be deleted.',
+  gone: 'Chromium has stopped.\nIf the page was a heavy one, the NAS may have run out of memory.',
+  net: 'The connection to the NAS was lost.',
+};
+
+let run = 0;        // number of the connection; when it changes, the previous poll loop ends
+let state = null;   // the latest state from the daemon
+let lastURL = '';   // opened again after an interruption
+let scale = 1;
+let started = 0;    // when Chromium was last started
+
+async function connect() {
+  const me = ++run;
+  ask();
+  cover('Starting Chromium…');
+  scale = localStorage.getItem('lonelystar.hd') === '1' ? 2 : 1;
+  $('hd').classList.toggle('on', scale === 2);
+  let r;
+  for (let i = 0; ; i++) {
+    try {
+      r = await (await post('open', {
+        ...viewSize(), Scale: scale, Lang: navigator.languages.slice(0, 5).join(','),
+        TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })).json();
+    } catch { r = { error: 'net' }; }
+    if (me !== run) return;
+    if (!r.error) break;
+    token = undefined; // the token may have changed, so try once more with a new one
+    if (i > 0 || !['login', 'net'].includes(r.error)) return fail(r);
+    await sleep(1000);
+  }
+  const old = (Date.now() - Date.parse(r.built)) / 864e5 > OLD_DAYS;
+  $('ver').textContent = `Chromium ${r.chromium} · ${r.built}${old ? ' · update needed' : ''}`;
+  $('ver').className = old ? 'old' : '';
+  if (r.fresh) {
+    started = Date.now();
+    if (lastURL) send('nav', { URL: lastURL }); else url.focus();
+  }
+  loop(me);
+}
+
+let lastInput = Date.now();
+for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown'])
+  addEventListener(e, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+// the user is looking at another browser tab or has minimized the DSM window
+const unseen = () => document.hidden || (frameElement && getComputedStyle(frameElement).visibility === 'hidden');
+
+async function loop(me) {
+  let f = 0, s = 0, misses = 0;
+  // A reply is one line of JSON (the state) followed by a JPEG (the picture).
+  const poll = async () => {
+    const b = new Uint8Array(await (await post('poll', undefined, `&f=${f}&s=${s}`)).arrayBuffer());
+    const nl = b.indexOf(10), end = nl < 0 ? b.length : nl;
+    return { st: JSON.parse(new TextDecoder().decode(b.subarray(0, end))), jpeg: b.subarray(end + 1) };
+  };
+  while (me === run) {
+    const t = Date.now();
+    let r;
+    try {
+      r = await poll();
+      misses = 0;
+    } catch {
+      if (me !== run) return;
+      if (++misses >= 3) cover(FAIL.net + '\nReconnecting…');
+      await sleep(Math.min(500 * misses, 5000));
+      continue;
+    }
+    if (me !== run) return;
+    if (r.st.error === 'gone') {
+      if (Date.now() - started > 60000) return connect(); // stopped by the daemon after a long break
+      lastURL = ''; // It stopped right after the start. The same page might do it again.
+    }
+    if (r.st.error) return fail(r.st);
+    f = r.st.f; s = r.st.s;
+    if (r.jpeg.length) await draw(r.jpeg).catch(() => {});
+    render(r.st);
+    // At most 30 pictures per second, and one every 3 seconds while nobody is looking.
+    await sleep(33 - (Date.now() - t));
+    while (unseen() && Date.now() - t < 3000) await sleep(300);
+    // No requests while the user is away: each one extends the DSM session, so the automatic
+    // logout would never happen. After 5 minutes without requests the daemon stops Chromium.
+    while (me === run && Date.now() - lastInput > AWAY) await sleep(500);
+  }
+}
+
+async function draw(jpeg) {
+  const img = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
+  if (screen_.width !== img.width || screen_.height !== img.height) {
+    screen_.width = img.width; screen_.height = img.height;
+    screen_.style.width = img.width / scale + 'px'; screen_.style.height = img.height / scale + 'px';
+  }
+  ctx.drawImage(img, 0, 0);
+  img.close();
+}
+
+// Input is collected in order, and only one request is under way at a time.
+const queue = [];
+let sending = false, timer = 0;
+function send(M, P, lazy = false) {
+  const last = queue[queue.length - 1];
+  if (last && last.M === M && M === 'Input.dispatchMouseEvent' && last.P.type === P.type && last.P.modifiers === P.modifiers) {
+    if (P.type === 'mouseMoved') queue.pop();
+    if (P.type === 'mouseWheel') { P.deltaX += last.P.deltaX; P.deltaY += last.P.deltaY; queue.pop(); }
+  }
+  queue.push({ M, P });
+  if (lazy) timer ||= setTimeout(flush, 50); else flush();
+}
+async function flush() {
+  clearTimeout(timer); timer = 0;
+  if (sending || !queue.length) return;
+  sending = true;
+  try {
+    const r = await (await post('input', queue.splice(0))).json();
+    if (r.copy) copyText(r.copy);
+    if (r.error === 'large') toast('This text is too long to paste.');
+  } catch {} // the poll loop reports connection problems
+  sending = false;
+  if (queue.length) flush();
+}
+
+// ---- Display ----
+
+function cover(text, label, action) {
+  const c = $('cover');
+  c.hidden = !text;
+  c.textContent = text || '';
+  if (label) c.append(button(label, action));
+}
+function button(text, action, title = '') {
+  const b = document.createElement('button');
+  b.textContent = text; b.title = title; b.onclick = action;
+  return b;
+}
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+function fail({ error, detail }) {
+  run++;
+  $('load').hidden = true;
+  ask();
+  cover((FAIL[error] || 'Error: ' + error) + (detail ? `\n(${detail})` : ''), error === 'taken' ? 'Use it here' : 'Retry', connect);
+}
+const curTab = () => state?.tabs?.find(t => t.id === state.cur);
+const shown = u => u === NEW_TAB ? '' : u;
+
+let noteN = Infinity, drawn;
+function render(st) {
+  const tabs = JSON.stringify([st.tabs, st.cur]);
+  state = st;
+  const cur = curTab();
+  // Drawing them again without need would replace a button while it is being clicked.
+  if (tabs !== drawn) $('tabs').replaceChildren(...(st.tabs || []).map(t => {
+    const el = document.createElement('div'), name = document.createElement('span');
+    el.className = t === cur ? 'tab on' : 'tab';
+    name.textContent = el.title = (t.dlg && t !== cur ? '● ' : '') + (t.title || shown(t.url).replace(/^https?:\/\//, '') || 'New tab');
+    el.onmousedown = e => { if (e.button === 0 && t !== cur) send('tab', { ID: t.id }); };
+    // Do not wait for the click. A page that keeps changing its title would prevent it, because
+    // the button is then a new one each time.
+    const x = button('✕', null, 'Close tab');
+    x.onmousedown = e => { e.stopPropagation(); if (e.button === 0) send('close', { ID: t.id }); };
+    el.append(name, x);
+    return el;
+  }), $('add'), $('ver'));
+  drawn = tabs;
+
+  const blank = !cur || cur.url === NEW_TAB;
+  if (cur && !blank) lastURL = cur.url;
+  if (document.activeElement !== url) url.value = shown(cur?.url || '');
+  screen_.style.cursor = /^[a-z-]+$/.test(st.cursor) ? st.cursor : 'default';
+  $('load').hidden = !cur?.loading;
+  $('reload').textContent = cur?.loading ? '✕' : '⟳';
+  if (cur?.err) cover(`This page cannot be opened\n${cur.err}`, 'Retry', () => go(cur.url));
+  else if (blank && !cur?.loading) cover('Enter an address or a search term above');
+  else cover('');
+
+  if (st.noteN > noteN) toast(st.note); // skip notices from before the window was opened
+  noteN = st.noteN;
+  if (cur?.dlg?.n !== asked?.n) ask(cur?.dlg);
+}
+
+// Dialogs of web pages appear inside this window, because alert() would block all of DSM. They
+// always say which site is speaking. Otherwise a page could pretend to be DSM.
+let asked;
+let target = keys; // where the keyboard belongs: the dialog, if there is one, or the page
+function ask(d) {
+  asked = d;
+  $('ask').hidden = !d;
+  target = keys;
+  if (d) {
+    const cert = d.type === 'cert', leave = d.type === 'beforeunload';
+    $('from').textContent = cert ? `The certificate of ${d.from} is not trusted` : leave ? 'Leave this page?' : `Message from ${d.from}`;
+    $('msg').textContent = cert ? `This is normal for routers and other devices at home. On an internet site, it can mean that someone is intercepting the connection.\n\n${d.msg}`
+      : leave ? `Your changes on ${d.from} may not be saved.` : d.msg;
+    $('text').hidden = d.type !== 'prompt';
+    $('text').value = d.def;
+    $('yes').textContent = cert ? 'Connect anyway' : leave ? 'Leave' : 'OK';
+    $('no').textContent = leave ? 'Stay' : 'Cancel';
+    $('no').hidden = d.type === 'alert';
+    target = $(d.type === 'prompt' ? 'text' : cert ? 'no' : 'yes');
+  }
+  // Do not interrupt someone who is typing an address or working in another DSM window.
+  if (document.hasFocus() && document.activeElement !== url) target.focus({ preventScroll: true });
+}
+// The dialog stays until the daemon has the answer.
+const answer = OK => send('answer', { N: asked.n, OK, Text: $('text').value });
+$('ask').onsubmit = e => { e.preventDefault(); answer(true); };
+$('ask').onkeydown = e => { if (e.key === 'Escape') answer(false); };
+$('no').onclick = () => answer(false);
+
+// ---- Toolbar ----
+
+function toURL(s) {
+  s = s.trim();
+  if (/^https?:\/\//i.test(s)) return s;
+  const host = s.split(/[/?#]/)[0];
+  if (!/\s/.test(s) && /^(localhost|\[[\da-f:]+\]|[^:@]+\.[^:@.]+|[^:@.]+(?=:\d))(:\d+)?$/i.test(host)) {
+    // Devices at home mostly use http, internet sites https.
+    const local = /^(localhost|\[|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|lan|home|internal)$|:\d+$/i.test(host);
+    return (local ? 'http://' : 'https://') + s;
+  }
+  return SEARCH + encodeURIComponent(s);
+}
+function go(s) { if (s.trim()) { send('nav', { URL: toURL(s) }); keys.focus({ preventScroll: true }); } }
+const reload = () => send(curTab()?.loading ? 'Page.stopLoading' : 'reload', {});
+
+url.onfocus = () => url.select();
+url.onkeydown = e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') {
+    e.preventDefault(); // otherwise the page, which gets the focus now, would receive Enter too
+    go(url.value);
+  }
+  if (e.key === 'Escape') { url.value = shown(curTab()?.url || ''); keys.focus(); }
+};
+$('add').onclick = () => { send('new'); url.value = ''; url.focus(); };
+$('back').onclick = () => send('back');
+$('forward').onclick = () => send('forward');
+$('reload').onclick = reload;
+$('hd').hidden = devicePixelRatio <= 1 && localStorage.getItem('lonelystar.hd') !== '1';
+$('hd').onclick = () => {
+  localStorage.setItem('lonelystar.hd', scale === 2 ? '0' : '1');
+  connect(); // the scale is set when Chromium starts, so start it again
+};
+$('reset').onclick = async () => {
+  if (!confirm('Delete all cookies, logins and history, and start over?')) return;
+  run++; lastURL = '';
+  cover('Deleting…');
+  try {
+    const r = await (await post('reset')).json();
+    if (r.error) return fail(r);
+  } catch { return fail({ error: 'net' }); }
+  connect();
+};
+
+// ---- Mouse ----
+
+const viewSize = () => ({ W: Math.floor($('view').clientWidth), H: Math.floor($('view').clientHeight) });
+let sizeTimer;
+new ResizeObserver(() => { clearTimeout(sizeTimer); sizeTimer = setTimeout(() => send('size', viewSize()), 150); }).observe($('view'));
+
+const mods = e => (e.altKey ? 1 : 0) | (e.ctrlKey || (MAC && e.metaKey) ? 2 : 0) | (e.metaKey && !MAC ? 4 : 0) | (e.shiftKey ? 8 : 0);
+function mouse(type, e, extra, lazy) {
+  const r = screen_.getBoundingClientRect();
+  send('Input.dispatchMouseEvent', { type, x: e.clientX - r.left, y: e.clientY - r.top, modifiers: mods(e), buttons: e.buttons, ...extra }, lazy);
+}
+const BUTTON = ['left', 'middle', 'right', 'back', 'forward'];
+screen_.onpointerdown = e => screen_.setPointerCapture(e.pointerId); // keep track of drags that leave the picture
+screen_.onmousedown = e => {
+  e.preventDefault();
+  if (composing) keys.blur(); // commit the text being composed before the click
+  keys.style.left = e.offsetX + 'px'; keys.style.top = e.offsetY + 'px'; // lets the input method show its candidates nearby
+  keys.value = '';
+  keys.focus({ preventScroll: true });
+  mouse('mousePressed', e, { button: BUTTON[e.button], clickCount: e.detail });
+};
+screen_.onmouseup = e => mouse('mouseReleased', e, { button: BUTTON[e.button], clickCount: e.detail });
+screen_.onmousemove = e => mouse('mouseMoved', e, { button: e.buttons & 1 ? 'left' : e.buttons & 2 ? 'right' : e.buttons & 4 ? 'middle' : 'none' }, true);
+screen_.oncontextmenu = e => e.preventDefault();
+screen_.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.ctrlKey) return;
+  const k = [1, 40, 800][e.deltaMode];
+  mouse('mouseWheel', e, { deltaX: e.deltaX * k, deltaY: e.deltaY * k }, true);
+}, { passive: false });
+
+// ---- Keyboard and input methods ----
+// An invisible textarea receives the keys. Text in languages such as Korean is composed by the
+// input method on the user's computer and passed on as it develops, so the NAS needs none.
+
+let composing = false;
+const down = new Set(); // keys the page has seen going down
+const key = (type, k, code, vk, modifiers = 0, text, extra) =>
+  send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers, text, ...extra });
+function press(k, code, vk, text) { key(text ? 'keyDown' : 'rawKeyDown', k, code, vk, 0, text); key('keyUp', k, code, vk); }
+
+keys.onkeydown = e => {
+  if (e.isComposing || e.keyCode === 229 || /^(Dead|Hangul|Hanja)/.test(e.key)) return; // handled by the input method
+  const altGr = e.getModifierState('AltGraph');
+  const m = altGr ? 0 : mods(e), k = e.key.toLowerCase();
+  if (m & 6 && k === 'v') return; // see onpaste
+  if (e.key === 'F11' || e.key === 'F12') return;
+  e.preventDefault();
+  if (e.key === 'F5' || (m & 6 && k === 'r')) return reload();
+  if (m & 6 && k === 'l') return url.focus();
+  if (m === 1 && e.key === 'ArrowLeft') return send('back');
+  if (m === 1 && e.key === 'ArrowRight') return send('forward');
+  if (m & 6 && (k === 'c' || k === 'x')) send('copy');
+  if (keys.value) keys.value = '';
+  const text = e.key === 'Enter' ? '\r' : e.key.length === 1 && !(m & 7) ? e.key : undefined;
+  key(text ? 'keyDown' : 'rawKeyDown', e.key, e.code, e.keyCode, m, text, { autoRepeat: e.repeat, location: e.location });
+  down.add(e.code);
+};
+keys.onkeyup = e => { if (down.delete(e.code)) key('keyUp', e.key, e.code, e.keyCode, mods(e)); };
+
+keys.addEventListener('compositionstart', () => { composing = true; });
+keys.addEventListener('compositionupdate', e => compose(e.data));
+keys.addEventListener('compositionend', e => {
+  composing = false;
+  if (e.data) send('Input.insertText', { text: e.data }); else compose('');
+  // Do not empty the textarea here. That could break the next character, which may follow at once.
+});
+const compose = text => send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+
+// While an input method is on, spaces, digits, punctuation and line breaks arrive here, not in keydown.
+keys.oninput = e => {
+  if (composing || e.isComposing) return;
+  if (/LineBreak|Paragraph/.test(e.inputType)) press('Enter', 'Enter', 13, '\r');
+  else if (e.inputType === 'deleteContentBackward') press('Backspace', 'Backspace', 8);
+  else if (e.data === ' ') press(' ', 'Space', 32, ' ');
+  else if (e.data) send('Input.insertText', { text: e.data });
+};
+keys.onpaste = e => {
+  e.preventDefault();
+  const text = e.clipboardData.getData('text/plain');
+  if (text) send('Input.insertText', { text });
+};
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); } catch { // there is no clipboard API if DSM is opened over http
+    keys.value = text; keys.select(); document.execCommand('copy'); keys.value = '';
+  }
+}
+
+window.onfocus = () => { if (document.activeElement === document.body) target.focus({ preventScroll: true }); };
+connect();
+</script>
+</html>

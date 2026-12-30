@@ -1,0 +1,20 @@
+{
+    "app.js": {
+        "SYNO.SDS.LonelyStar.Instance": {
+            "type": "app",
+            "title": "Chromium",
+            "desc": "Chromium browser that runs on the NAS",
+            "version": "@VERSION@",
+            "icon": "images/icon_{0}.png",
+            "allowMultiInstance": false,
+            "allUsers": false,
+            "appWindow": "SYNO.SDS.LonelyStar.Window",
+            "depend": ["SYNO.SDS.LonelyStar.Window"]
+        },
+        "SYNO.SDS.LonelyStar.Window": {
+            "type": "lib",
+            "title": "Chromium",
+            "icon": "images/icon_{0}.png"
+        }
+    }
+}
